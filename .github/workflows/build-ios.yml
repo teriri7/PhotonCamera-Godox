@@ -1,0 +1,56 @@
+name: Build iOS
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      signed_ipa:
+        description: 'Build an Ad Hoc IPA using the Apple signing secrets'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Xcode and test protocol and timing
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift test --scratch-path "$RUNNER_TEMP/godox-timing-tests"
+      - name: Build unsigned iPhone app
+        run: |
+          set -euo pipefail
+          xcodebuild -project GodoxRawIOS.xcodeproj -scheme GodoxRawIOS \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/godox-unsigned" CODE_SIGNING_ALLOWED=NO build
+          mkdir -p artifacts
+          ditto -c -k --keepParent \
+            "$RUNNER_TEMP/godox-unsigned/Build/Products/Release-iphoneos/GodoxRawIOS.app" \
+            artifacts/GodoxRawIOS-unsigned.app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodoxRawIOS-unsigned
+          path: artifacts/GodoxRawIOS-unsigned.app.zip
+          if-no-files-found: error
+      - name: Sign IPA for registered iPhones
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_ipa }}
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: bash .github/scripts/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_ipa }}
+        with:
+          name: GodoxRawIOS-signed-adhoc
+          path: artifacts/GodoxRawIOS.ipa
+          if-no-files-found: error
